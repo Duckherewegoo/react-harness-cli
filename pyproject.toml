@@ -1,18 +1,18 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "langgraph-writer-multiagent"
-version = "0.1.0"
-description = "基于 LangGraph 与 MCP 协议的 ReAct 智能体 CLI 写作与分析工具"
+name = "react-harness-cli"
+version = "0.2.1"
+description = "基于 LangGraph 的带护栏 ReAct 智能体 CLI：HITL、上下文防线、MCP 工具接入"
 readme = "README.md"
-requires-python = ">=3.11"
-license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11,<3.14"
+license = "GPL-3.0-or-later"
 authors = [
     { name = "DakeGinger", email = "dakeginger@qq.com" }
 ]
-keywords = ["langgraph", "react-agent", "mcp", "cli", "llm"]
+keywords = ["langgraph", "react-agent", "mcp", "hitl", "cli", "llm"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -20,47 +20,119 @@ classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
+# ---------- 运行时依赖：全部收紧上限，只承诺自己验证过的区间 ----------
 dependencies = [
-    "langgraph>=1.0.0",
-    "langchain-core>=1.0.0",
-    "langchain-openai>=1.0.0",
-    "mcp>=1.0.0",
-    "python-dotenv>=1.0.0",
-    "jieba>=0.42.1",
-    "pyahocorasick>=2.1.0",
+    # LangGraph 1.2.x 是当前稳定线（1.2.16, 2026-10-16）；锁 <2.0 防止 2.x 的 API 断裂
+    "langgraph>=1.2.16,<2.0",
+    # langchain-core 1.7.x 是 1.x 最新；锁 <2.0
+    "langchain-core>=1.7.0,<2.0",
+    # langchain-openai 1.7.x 当前稳定；锁 <2.0
+    "langchain-openai>=1.7.0,<2.0",
+    # ⚠️ 代码使用 v1 的 FastMCP API；v2 已重命名为 MCPServer，暂不兼容
+    "mcp>=1.0,<2.0",
+    "python-dotenv>=1.0,<2.0",
+    # jieba 0.42.x 是唯一稳定线，上游长期不更新，锁死 minor
+    "jieba>=0.42.1,<0.43",
+    # pandas 3.1.x 当前稳定；锁 <4.0
+    "pandas>=3.1.0,<4.0",
+    # httpx 0.28.x 当前稳定；锁 <0.29 防止 0.29 的 breaking change
+    "httpx>=0.28.1,<0.29",
 ]
 
-[project.scripts]
-# 注册为系统命令，用户在终端输入 langgraph-writer 即可运行
-langgraph-writer = "main:main"
+# ---------- 可选依赖 ----------
+[project.optional-dependencies]
+# AC 自动机加速；未安装时 content_moderation 自动降级为纯 Python 子串匹配
+ac = ["pyahocorasick>=2.1,<3.0"]
 
+# 开发/测试工具链
+dev = [
+    "pytest>=8.0,<9.0",
+    "pytest-cov>=5.0,<6.0",
+    "ruff>=0.8,<0.12",
+    "mypy>=1.10,<2.0",
+    "types-requests",
+]
+
+# ---------- 入口点 ----------
+[project.scripts]
+react-harness = "main:main"
+
+# ---------- 元数据 ----------
 [project.urls]
-Homepage = "https://github.com/DakeGinger/langgraph-writer-multiagent"
-Repository = "https://github.com/DakeGinger/langgraph-writer-multiagent.git"
+Homepage = "https://github.com/DakeGinger/react-harness-cli"
+Repository = "https://github.com/DakeGinger/react-harness-cli.git"
+
+# ---------- setuptools：src layout + 显式 py-modules ----------
+[tool.setuptools]
+py-modules = ["main"]
 
 [tool.setuptools.packages.find]
-# 指定包搜索路径为根目录，包含所有 core, mcp, tools, utils
-where = ["."]
-include = ["core*", "mcp*", "tools*", "utils*"]
+where = ["src"]
+include = ["core*", "agent_mcp*", "tools*", "utils*"]
+
+# 如果 vocab/ 需要随包分发，取消注释并放到 src/ 下对应包内
+# [tool.setuptools.package-data]
+# "*" = ["vocab/*.txt"]
 
 # ==========================
-# 工具链配置 (极度克制版)
+# 工具链：配齐，而不是只配一半
 # ==========================
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = [
+    "E",   # pycodestyle
+    "F",   # Pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "PTH", # flake8-use-pathlib
+    "RUF", # Ruff-specific
+]
 ignore = [
-    "E501", # 行长度超限，交由 formatter 处理
-    "B008", # 函数默认参数中调用函数 (typer/dash 等常见)
+    "E501", # 行长度交 formatter
+    "B008", # 函数默认参数调用函数（typer/dash 等常见）
 ]
 
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
+
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-m 'not network' -q --strict-markers"
+markers = [
+    "network: 需要真实网络或 LLM API（默认跳过）",
+    "slow: 较慢的测试",
+]
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning:langchain.*",
+]
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["*/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+disallow_untyped_defs = false
+check_untyped_defs = true
