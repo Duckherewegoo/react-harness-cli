@@ -84,7 +84,9 @@ def agent_node(state: AgentState, llm, mcp_client: MockMCPClient) -> dict[str, A
     # 注意：max_steps 是推理步数上限，此处传给 trim_messages 是按其「保留条数」语义使用，
     # 需与 utils.context_trimmer.trim_messages 的签名核对；若签名不符应改为独立的 trim 配置项
     max_steps = state.get("max_steps", 12)
-    trimmed_messages = trim_messages(state["messages"], max_steps)
+    # max_count 是消息条数，与推理步数解耦；一次 ReAct 轮次约 1 + 平均工具数 条消息
+    max_context_messages = max(40, max_steps * 4)
+    trimmed_messages = trim_messages(state["messages"], max_context_messages)
     system_prompt = SystemMessage(content=SYSTEM_PROMPT)
 
     # 绑定所有工具并调用 LLM
