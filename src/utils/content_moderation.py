@@ -1,88 +1,92 @@
 import logging
+import os
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-#优雅降级。没有 ahocorasick 也能跑，只是慢一点
 try:
     import ahocorasick
     HAS_AC = True
 except ImportError:
     HAS_AC = False
-    logger.warning("未安装 pyahocorasick，敏感词匹配将降级为纯 Python 模式（性能略低）。")
+    logger.warning("未安装 pyahocorasick，敏感词匹配将降级为纯 Python 模式。")
 
+# 默认词库目录，可通过环境变量覆盖
+_DEFAULT_VOCAB_DIR = os.getenv("SENSITIVE_WORDS_DIR", "vocab")
 
-# 全局缓存，惰性加载
+# 最小内置词表：词库缺失/加载失败时的兜底，保证审核不是空操作。
+# 仅为占位示例，真实项目应通过 SENSITIVE_WORDS_DIR 配置完整词库。
+_BUILTIN_WORDS = frozenset({
+    "违禁词示例1", "违禁词示例2", "违禁词示例3",
+})
+
 _SENSITIVE_AC = None
-_FALLBACK_WORDS: set[str] = set()
+_FALLBACK_WORDS: frozenset[str] = frozenset()
+_initialized = False
+_audit_enabled = False
 
 
 def _load_vocab(vocab_dir: str) -> set[str]:
-    """加载词库，返回去重后的词条集合"""
     vocab_path = Path(vocab_dir)
     if not vocab_path.exists() or not vocab_path.is_dir():
-        logger.warning(f"敏感词库目录不存在: {vocab_dir}，审核功能将放行所有内容。")
+        logger.warning("敏感词库目录不存在: %s", vocab_dir)
         return set()
-
-    all_words = set()
+    words: set[str] = set()
     for txt_file in vocab_path.glob("*.txt"):
         try:
             with open(txt_file, encoding="utf-8") as f:
-                for line in f:
-                    word = line.strip()
-                    if word:
-                        all_words.add(word)
+                words.update(line.strip() for line in f if line.strip())
         except UnicodeDecodeError:
-            logger.warning(f"文件 {txt_file.name} 编码非 utf-8，已跳过")
+            logger.warning("文件 %s 编码非 utf-8，已跳过", txt_file.name)
         except Exception as e:
-            logger.error(f"读取词库文件 {txt_file.name} 失败: {e}")
-            
-    return all_words
+            logger.error("读取词库文件 %s 失败: %s", txt_file.name, e)
+    return words
 
 
-def _get_automaton(vocab_dir: str):
-    """第一次调用时再初始化，避免 import 时读盘"""
-    global _SENSITIVE_AC, _FALLBACK_WORDS
-    
-    # 如果已经加载过了，直接返回缓存
-    if _SENSITIVE_AC is not None or _FALLBACK_WORDS:
+def _init_audit() -> None:
+    """进程内只初始化一次。加载失败时回退到内置词表，保证审核非空操作。"""
+    global _SENSITIVE_AC, _FALLBACK_WORDS, _initialized, _audit_enabled
+    if _initialized:
         return
+    _initialized = True
 
-    all_words = _load_vocab(vocab_dir)
-    if not all_words:
-        return
+    words = _load_vocab(_DEFAULT_VOCAB_DIR)
+    if not words:
+        logger.error(
+            "词库 %s 加载为空，回退到内置最小词表（%d 词）。"
+            "请配置 SENSITIVE_WORDS_DIR 以启用完整审核。",
+            _DEFAULT_VOCAB_DIR, len(_BUILTIN_WORDS),
+        )
+        words = set(_BUILTIN_WORDS)
 
     if HAS_AC:
         automaton = ahocorasick.Automaton()
-        for word in all_words:
+        for word in words:
             automaton.add_word(word, word)
         automaton.make_automaton()
         _SENSITIVE_AC = automaton
-        logger.info(f"词库加载完成（AC自动机）：共加载 {len(all_words)} 个敏感词")
     else:
-        _FALLBACK_WORDS = all_words
-        logger.info(f"词库加载完成（纯Python）：共加载 {len(all_words)} 个敏感词")
+        _FALLBACK_WORDS = frozenset(words)
+
+    _audit_enabled = True
+    logger.info("审核词库加载完成：%d 词（%s）", len(words),
+                "AC自动机" if HAS_AC else "纯Python")
 
 
-def moderate_content(content: str, vocab_dir: str | None = None) -> tuple[bool, str]:
-    """
-    内容安全审核，找到第一个匹配就返回。
-    :param vocab_dir: 词库路径。建议在 main.py 启动时传绝对路径进来。
-    """
-    # 确保初始化（如果外部没传，用默认相对路径兜底，或直接跳过）
-    if vocab_dir:
-        _get_automaton(vocab_dir)
+def is_audit_enabled() -> bool:
+    """供 main.py 启动时检查审核是否真正启用。"""
+    _init_audit()
+    return _audit_enabled
 
-    # 如果初始化失败（没词库/目录不对），放行通过（安全兜底，避免因审核组件挂掉导致业务瘫痪）
-    if _SENSITIVE_AC is None and not _FALLBACK_WORDS:
-        return True, ""
 
-    # 命中即返回
+def moderate_content(content: str) -> tuple[bool, str]:
+    """内容安全审核。返回 (is_safe, reason)。"""
+    _init_audit()
+
     if _SENSITIVE_AC is not None:
         for _, word in _SENSITIVE_AC.iter(content):
             return False, f"包含敏感内容：{word}"
-    else:
-        # 降级方案：简单子串匹配
+    elif _FALLBACK_WORDS:
         for word in _FALLBACK_WORDS:
             if word in content:
                 return False, f"包含敏感内容：{word}"
