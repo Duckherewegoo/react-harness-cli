@@ -1,31 +1,47 @@
 import os
 import sys
 
-from openai import OpenAI
+from langchain_openai import ChatOpenAI
 
 
-def create_llm():
-    # 启动前置校验，拒绝带病运行
-    api_key = os.getenv("SILI_API_KEY")
+def create_llm() -> ChatOpenAI:
+    """创建并返回配置好的 LLM 实例。
+
+    环境变量：
+        LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
+        （兼容旧的 SILI_API_KEY / SILI_BASE_URL）
+    缺失必填项时直接退出：CLI 应在启动期失败，而非运行到一半崩。
+    """
+    api_key = os.getenv("LLM_API_KEY") or os.getenv("SILI_API_KEY")
     if not api_key:
-        print("❌ 错误：未检测到 SILI_API_KEY，请先配置环境变量。", file=sys.stderr)
-        sys.exit(1)
+        print("❌ 错误：未配置 LLM_API_KEY（或 SILI_API_KEY），请检查 .env 文件。",
+              file=sys.stderr)
+        sys.exit(2)
 
-    # 从环境变量读取配置，不要硬编码
-    base_url = os.getenv("SILI_BASE_URL", "https://api.siliconflow.cn/v1")
-    model_name = os.getenv("LLM_MODEL", "Pro/zai-org/GLM-4.7")
+    model = os.getenv("LLM_MODEL")
+    if not model:
+        print("❌ 错误：未配置 LLM_MODEL，请检查 .env 文件。", file=sys.stderr)
+        sys.exit(2)
 
-    # 加上 timeout，防止 CLI 卡死
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=30.0)
+    # 硅基流动默认 base_url，OpenAI 官方可留空
+    base_url = (
+        os.getenv("LLM_BASE_URL")
+        or os.getenv("SILI_BASE_URL")
+        or "https://api.siliconflow.cn/v1"
+    )
 
-    # 注意：create_llm 只负责返回配置好的 client，不要在工具函数里直接发起请求
-    return client, model_name
+    return ChatOpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+        temperature=0.1,
+        timeout=30.0,
+        max_retries=2,
+    )
+
 
 if __name__ == "__main__":
-    # 测试连通性
-    client, model = create_llm()
-    response = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": "你好"}]
-    )
-    print(response.choices[0].message.content)
+    # 连通性自检：python -m src.core.llm
+    from langchain_core.messages import HumanMessage
+    llm = create_llm()
+    print(llm.invoke([HumanMessage(content="你好")]).content)
