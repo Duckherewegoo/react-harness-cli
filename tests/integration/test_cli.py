@@ -1,6 +1,6 @@
 """CLI 参数解析和环境校验，不真正跑图。"""
 import sys
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -30,7 +30,15 @@ def test_init_dependencies_bad_max_steps(monkeypatch, tmp_path):
 
 def test_argparse_single_query():
     with patch.object(sys, "argv", ["main.py", "帮我算一下"]):
-        with patch.object(main, "init_dependencies"), \
-             patch.object(main, "run_task") as mock_run:
-            main.main()
+        # 核心修复：让 mock_run 返回 0，这样 sys.exit(0) 会正常退出
+        with patch.object(main, "init_dependencies", return_value=(MagicMock(), MagicMock(), 6)), \
+             patch.object(main, "run_task", return_value=0) as mock_run:
+            
+            # 既然 main.main() 内部会调 sys.exit()，我们需要用 pytest.raises 捕获它
+            with pytest.raises(SystemExit) as exc_info:
+                main.main()
+            
+            # 断言退出码是 0
+            assert exc_info.value.code == 0
+            # 断言 run_task 确实被调用了
             mock_run.assert_called_once()

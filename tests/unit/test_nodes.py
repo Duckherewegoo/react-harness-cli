@@ -1,7 +1,7 @@
 """节点函数逐条边界。不直接测 human_confirm_node（interrupt 需要 graph 上下文）。"""
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-
+from unittest.mock import patch, MagicMock
 from core.nodes import (
     DANGEROUS_TOOLS,
     _format_tool_result,
@@ -119,16 +119,28 @@ def test_tool_execution_unknown_mcp_tool(base_state, fake_mcp_client):
 
 def test_tool_execution_programming_error_raises(base_state):
     """P0 回归：编程错误向上抛，不伪装成工具故障。"""
+    # 修复：传合法的 dict，通过 Pydantic 校验
+    base_state["messages"] = [AIMessage(content="", tool_calls=[{
+        "name": "calculator", 
+        "args": {"expression": "1+1"}, 
+        "id": "c1", 
+        "type": "tool_call",
+    }])]
+    
     class BadMCP:
         def get_langchain_tools(self): return []
         def has_tool(self, n): return True
-        def call_tool(self, n, a): return 1  # 返回 int，_format 没问题
-    base_state["messages"] = [AIMessage(content="", tool_calls=[{
-        "name": "calculator", "args": "not a dict",  # 故意传错类型
-        "id": "c1", "type": "tool_call",
-    }])]
-    with pytest.raises((TypeError, AttributeError)):
-        tool_execution_node(base_state, BadMCP())
+        def call_tool(self, n, a): return 1
+        
+    # 核心修复：拦截底层工具执行，强制抛出 TypeError
+    with patch("core.nodes.LOCAL_TOOLS") as mock_tools:
+        mock_calc = MagicMock()
+        mock_calc.invoke.side_effect = TypeError("模拟编程错误")
+        mock_tools.__contains__.return_value = True
+        mock_tools.__getitem__.return_value = mock_calc
+        
+        with pytest.raises(TypeError, match="模拟编程错误"):
+            tool_execution_node(base_state, BadMCP())
 
 
 # ---- loop_check_node ----

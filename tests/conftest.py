@@ -4,7 +4,7 @@
 """
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-
+from langchain_core.runnables import Runnable
 
 class FakeToolCallingLLM:
     """鸭子类型 fake LLM：按顺序返回预定义 AIMessage，记录 bind_tools 收到的工具。
@@ -30,14 +30,14 @@ class FakeToolCallingLLM:
         return resp
 
 
-class FakeSummaryLLM:
-    """摘要 fake LLM：ChatPromptTemplate | llm 的末端，invoke 收到 PromptValue。"""
-
+class FakeSummaryLLM(Runnable):
+    """继承 Runnable 以支持 LCEL 语法 (prompt | llm)"""
     def __init__(self, summary: str = "这是摘要内容"):
+        super().__init__()
         self.summary = summary
         self.calls: list = []
 
-    def invoke(self, input, **kwargs):
+    def invoke(self, input, config=None, **kwargs):
         self.calls.append(input)
         return AIMessage(content=self.summary)
 
